@@ -103,6 +103,7 @@ class Session:
             metadata=dict(metadata or {}),
         )
         history = MessageHistory(storage=storage, messages=list(messages) if messages else None)
+        history.needs_knowledge = True
         return cls(data, history=history, overrides=overrides, storage=storage)
 
     @classmethod
@@ -211,7 +212,7 @@ class Session:
             )
             for m in copied
         ]
-        return Session.create(
+        child = Session.create(
             agent_name=agent_name or self.agent_name,
             session_id=new_sid,
             parent_id=self.session_id,
@@ -222,6 +223,8 @@ class Session:
             overrides=self.overrides.model_copy(deep=True),
             metadata={k: v for k, v in self.data.metadata.items() if k != "overrides"},
         )
+        child.history.needs_knowledge = False
+        return child
 
     def child(
         self,

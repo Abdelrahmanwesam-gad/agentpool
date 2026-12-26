@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from agentpool.messaging import ChatMessage
     from agentpool.prompts.conversion_manager import ConversionManager
     from agentpool.prompts.prompts import PromptType
+    from agentpool_config.knowledge import Knowledge
     from agentpool_config.session import MemoryConfig
 
 logger = get_logger(__name__)
@@ -72,6 +73,8 @@ class MessageHistory:
         self.chat_messages.extend(messages or [])
         self._last_messages: list[ChatMessage[Any]] = []
         self._pending_parts: deque[UserContent] = deque()
+        self.needs_knowledge = False
+        """A new session can start with client messages but still need the agent's knowledge."""
         self._config = session_config
         self._resources = list(resources)  # Store for async loading
         self._session_query = session_config.session if session_config else None
@@ -164,14 +167,26 @@ class MessageHistory:
 
         return "\n".join(messages)
 
-    async def load_context_source(self, source: PromptType | str) -> None:
+    async def load_knowledge(self, knowledge: Knowledge) -> tuple[UserContent, ...]:
+        """Render the agent's sources once without consuming this history's pending parts."""
+        context = MessageHistory(storage=self._storage, converter=self._converter)
+        tasks = [
+            context.load_context_source(source, convert_to_md=knowledge.convert_to_markdown)
+            for source in knowledge.get_resources()
+        ]
+        await asyncio.gather(*tasks)
+        return tuple(context.get_pending_parts())
+
+    async def load_context_source(
+        self, source: PromptType | str, *, convert_to_md: bool = False
+    ) -> None:
         """Load context from a single source."""
         from agentpool.prompts.prompts import BasePrompt
 
         try:
             match source:
                 case str():
-                    await self.add_context_from_path(source)
+                    await self.add_context_from_path(source, convert_to_md=convert_to_md)
                 case BasePrompt():
                     await self.add_context_from_prompt(source)
         except Exception:
@@ -250,6 +265,7 @@ class MessageHistory:
         """Add new messages to history and update last_messages."""
         self._last_messages = list(messages)
         self.chat_messages.extend(messages)
+        self.needs_knowledge = False
 
     @property
     def last_run_messages(self) -> list[ChatMessage[Any]]:
@@ -318,8 +334,16 @@ class MessageHistory:
             metadata: Additional metadata to include with the message
             kwargs: Optional kwargs for prompt formatting
         """
+        from agentpool.prompts.prompts import FilePrompt, StaticPrompt
+
         try:
-            messages = await prompt.format(kwargs)
+            match prompt:
+                case StaticPrompt(arguments=[]) if not kwargs:
+                    messages = prompt.messages
+                case FilePrompt(fmt="text" | "markdown") if not kwargs:
+                    messages = prompt.messages
+                case _:
+                    messages = await prompt.format(kwargs)
             # Extract text content from all messages
             content = "\n\n".join(msg.get_text_content() for msg in messages)
             self.add_context_message(

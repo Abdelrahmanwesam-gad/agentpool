@@ -294,9 +294,8 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         aggregating_provider = self.mcp.get_aggregating_provider()
         self.tools.add_provider(aggregating_provider)
         # Override conversation with Agent-specific MessageHistory (with storage, etc.)
-        resources = list(resources)
-        if knowledge:
-            resources.extend(knowledge.get_resources())
+        self._knowledge = knowledge
+        self._knowledge_parts: tuple[UserContent, ...] = ()
         manifest = agent_pool.manifest if agent_pool else AgentsManifest()
         effective_storage = self.storage or StorageManager()
         self.conversation = MessageHistory(
@@ -415,6 +414,11 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             capabilities=config.get_capabilities() or None,
         )
 
+    async def _load_knowledge(self, knowledge: Knowledge) -> None:
+        """Cache only configured knowledge, separate from one-off conversation context."""
+        self._knowledge_parts = await self.conversation.load_knowledge(knowledge)
+        self._knowledge = None
+
     async def __aenter__(self) -> Self:
         """Enter async context and set up MCP servers.
 
@@ -432,6 +436,8 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             enter_base(),
             *self.conversation.get_initialization_tasks(),
         ]
+        if self._knowledge is not None:
+            coros.append(self._load_knowledge(self._knowledge))
         try:
             if self.parallel_init:
                 results = await asyncio.gather(*coros, return_exceptions=True)
@@ -759,7 +765,11 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         model_override = self.active_session.overrides.model
         agentlet = await self.get_agentlet(model_override, self._output_type, input_provider)
         response_msg: ChatMessage[Any] | None = None
-        # Prepend pending context parts (prompts are already pydantic-ai UserContent format)
+        if self._knowledge_parts and (
+            message_history.needs_knowledge
+            or (message_history is self.conversation and not history_list)
+        ):
+            prompts = [*self._knowledge_parts, *prompts]
         async with agentlet.iter(
             prompts or None,  # None: the history has what the model answers (tool results)
             deps=deps,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
