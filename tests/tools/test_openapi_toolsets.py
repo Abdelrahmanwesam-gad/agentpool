@@ -1,3 +1,4 @@
+import re
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
@@ -9,6 +10,8 @@ from agentpool_toolsets.openapi import OpenAPITools
 
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from jsonschema_path.typing import Schema
 
 
@@ -89,6 +92,33 @@ async def test_openapi_toolset_local(mock_openapi_spec):
     validate(spec)  # type: ignore[arg-type]
     tools = await toolset.get_tools()
     assert len(tools) == 1, f"Expected 1 tool, got {len(tools)}: {tools}"
+
+
+async def test_openapi_tool_names(tmp_path: Path) -> None:
+    """Operation IDs must yield distinct model-safe names, including after truncation."""
+    prefix = "x" * 64
+    ids = ["issues/list", "issues_list", prefix + "a", prefix + "b"]
+    spec = {
+        "openapi": "3.0.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {
+            f"/op{i}": {"get": {"operationId": op_id, "responses": {}}}
+            for i, op_id in enumerate(ids)
+        },
+    }
+    path = tmp_path / "openapi.json"
+    path.write_text(anyenv.dump_json(spec))
+
+    async with OpenAPITools(spec=str(path), base_url=BASE_URL) as toolset:
+        tools = await toolset.get_tools()
+
+    names = {tool.meta["operation"]: tool.name for tool in tools}
+    assert set(names) == set(ids)
+    assert names["issues_list"] == "issues_list"
+    assert len(set(names.values())) == len(ids)
+    for tool in tools:
+        assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tool.name)
+        assert tool.schema["function"]["name"] == tool.name
 
 
 async def test_openapi_tool_schema_describes_the_parameters(tmp_path):

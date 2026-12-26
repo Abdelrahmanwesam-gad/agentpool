@@ -1,6 +1,7 @@
 """OpenAPI toolset provider."""
 
 import inspect
+import re
 from typing import TYPE_CHECKING, Any
 
 from schemez.openapi.callable_factory import OpenAPICallableFactory
@@ -22,6 +23,22 @@ if TYPE_CHECKING:
     from agentpool.tools.base import Tool
 
 logger = get_logger(__name__)
+
+_MAX_NAME_LENGTH = 64
+
+
+def _tool_name(op_id: str, reserved: set[str]) -> str:
+    """Keep valid operation IDs and disambiguate names after sanitizing or shortening."""
+    base = re.sub(r"[^a-zA-Z0-9_-]", "_", op_id)[:_MAX_NAME_LENGTH] or "operation"
+    if base == op_id:
+        return op_id
+    name = base
+    index = 2
+    while name in reserved:
+        suffix = f"_{index}"
+        name = base[: _MAX_NAME_LENGTH - len(suffix)] + suffix
+        index += 1
+    return name
 
 
 def _without_refs(schema: Any) -> Any:
@@ -92,14 +109,18 @@ class OpenAPITools(ResourceProvider):
             return []
 
         tools = []
+        reserved = set(self._operations)
         for op_id, config in self._operations.items():
+            name = _tool_name(op_id, reserved)
+            reserved.add(name)
             method = self._factory.create_callable(op_id, config)
             # The callable only takes **kwargs, so its signature can't describe them
             tool = self.create_tool(
                 method,
+                name_override=name,
                 metadata={"operation": op_id},
                 schema_override={
-                    "name": op_id,
+                    "name": name,
                     "description": inspect.getdoc(method) or "",
                     "parameters": _parameters_schema(config["parameters"]),
                 },
