@@ -47,8 +47,8 @@ COMMAND_PREFIXES = ("/", "!")
 
 
 def parse_command(text: str) -> str | None:
-    """The chat command of a message (``new``, ``help``, ...), None for other text."""
-    stripped = text.strip()
+    """The chat command of a message's first line (``new``, ``help``, ...), None for other text."""
+    stripped = text.strip().partition("\n")[0].strip()
     if not stripped or stripped[0] not in COMMAND_PREFIXES or " " in stripped:
         return None
     command = stripped[1:].split("@", 1)[0].lower()  # Telegram: /new@my_bot

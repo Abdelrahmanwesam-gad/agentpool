@@ -30,6 +30,9 @@ _QUOTE_HEADER = re.compile(
     r"^(On\b.*\bwrote:|Am\b(?=.*:$).*\bschrieb.*|-{2,}\s*Original Message\s*-{2,}|_{20,})\s*$",
     re.IGNORECASE,
 )
+# Outlook quotes without a header line or ">": "From: ..." followed by "Sent: ..."
+_OUTLOOK_FROM = re.compile(r"^(From|Von):\s", re.IGNORECASE)
+_OUTLOOK_SENT = re.compile(r"^(Sent|Date|Gesendet|Datum):\s", re.IGNORECASE)
 _SCRIPT = re.compile(r"<(script|style)\b.*?(?:</\1>|\Z)", re.IGNORECASE | re.DOTALL)
 _LINE_END = re.compile(r"<\s*br\s*/?>|<\s*/\s*p\s*>", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]+>")
@@ -60,18 +63,52 @@ def is_automatic(mail: Message) -> bool:
     )
 
 
-def strip_quoted(body: str) -> str:
-    """The new part of a reply, without the quoted mail below it.
+def _quote_header_size(lines: list[str], index: int) -> int:
+    """How many lines the quote header starting at ``lines[index]`` takes (0: none does)."""
+    line = lines[index].strip()
+    if _QUOTE_HEADER.match(line):
+        return 1
+    after = lines[index + 1].strip() if index + 1 < len(lines) else ""
+    if _OUTLOOK_FROM.match(line) and _OUTLOOK_SENT.match(after):
+        return 2
+    # Gmail wraps a long "On <date> <sender> wrote:"
+    wrapped = (
+        any(char.isdigit() for char in line)
+        and not _QUOTE_HEADER.match(after)
+        and _QUOTE_HEADER.match(f"{line} {after}")
+    )
+    return 2 if wrapped else 0
 
-    Drops ``> ...`` lines and everything from ``On ... wrote:`` or ``-----Original
-    Message-----`` on. The whole body if nothing else is left.
+
+def strip_quoted(body: str) -> str:
+    """The new part of a reply, without the quoted mail and the signature below it.
+
+    Drops ``> ...`` lines and everything from the ``-- `` signature line or a quote header
+    (``On ... wrote:``, ``-----Original Message-----``, Outlook's ``From:``/``Sent:``) on.
+    A header above nothing new but followed by ``>`` lines is only skipped: the reply is
+    below the quote. The whole body if nothing else is left.
     """
+    source = body.splitlines()
     lines: list[str] = []
-    for line in body.splitlines():
-        if _QUOTE_HEADER.match(line.strip()):
+    written = False
+    index = 0
+    while index < len(source):
+        line = source[index]
+        if size := _quote_header_size(source, index):
+            index += size
+            following = index
+            while following < len(source) and not source[following].strip():
+                following += 1
+            quoted = following < len(source) and source[following].lstrip().startswith(">")
+            if written or not quoted:
+                break
+            continue
+        if line.rstrip() == "--":
             break
         if not line.lstrip().startswith(">"):
             lines.append(line)
+            written = written or bool(line.strip())
+        index += 1
     stripped = "\n".join(lines).strip()
     return stripped or body.strip()
 

@@ -37,8 +37,9 @@ SKIP = frozenset({"skip", "-"})
 
 def _first_word(answer: str) -> tuple[str, str]:
     """The answer's first word (lowercase, without punctuation) and the rest."""
-    head, _, rest = answer.strip().partition(" ")
+    head, *tail = answer.split(maxsplit=1) or [""]
     word = head.strip(".,;:!").lower()
+    rest = "".join(tail).strip()
     return word, rest.strip(" ,;:-")
 
 
@@ -76,8 +77,9 @@ def parse_decision(answer: str | None, context: AgentContext[Any]) -> ToolDecisi
         return Approve()
     if word in ALWAYS and offers_whole_tool(context.rules, once_only=context.once_only):
         return Approve(scope="session")
-    if word == "rule" and rest.isdigit() and 1 <= int(rest) <= len(context.rules):
-        return Approve(rule=context.rules[int(rest) - 1])
+    number = rest.partition("\n")[0].strip()  # A signature or greeting may follow
+    if word == "rule" and number.isdigit() and 1 <= int(number) <= len(context.rules):
+        return Approve(rule=context.rules[int(number) - 1])
     if word in STOP:
         return Deny(stop=True)
     if word in NO:

@@ -11,15 +11,18 @@ import pytest
 from agentpool import Agent, AgentContext, AgentPool
 from agentpool.llm import function_to_model
 from agentpool.messaging.chat_routes import ChatAddress, ChatFileError, ChatScope
+from agentpool.tools.decisions import Approve
 from agentpool_config.chat_channels import (
     ChatServerConfig,
     DiscordChannelConfig,
     EmailChannelConfig,
 )
 from agentpool_server.chat_server import ChatServer
+from agentpool_server.chat_server.asking import parse_decision
 from agentpool_server.chat_server.channels import discord as discord_module
 from agentpool_server.chat_server.channels.discord import RESUME_CLOSE_CODE, DiscordChannel
 from agentpool_server.chat_server.channels.email import EmailChannel, ReceivedMail, strip_quoted
+from agentpool_server.chat_server.server import parse_command
 from tests.servers.chat_server.fakes import FakeChannel, wait_for
 from tests.servers.chat_server.test_server import _deleting_agent, _serve
 
@@ -119,6 +122,22 @@ def test_quoted_mail_is_stripped():
     assert strip_quoted(reply) == "yes"
     assert strip_quoted("ok\n-----Original Message-----\nFrom: x") == "ok"
     assert strip_quoted("> only a quote") == "> only a quote"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "yes\n\n-- \nJohn Doe\nACME\n",
+        "Yes,\n\nBest regards\nJohn\n",
+        "On 12/26/26 10:00, bot@x wrote:\n> Allow `bash`?\n> Reply yes\n\nyes\n",
+        "yes\n\nOn Sat, Dec 26, 2026 at 10:00 AM Bot <bot@x>\nwrote:\n\n> Allow `bash`?\n",
+        "yes\n\nFrom: Bot <bot@x>\nSent: Saturday\nTo: me\nSubject: Re: x\n\nAllow `bash`?\n",
+    ],
+)
+def test_a_mail_program_reply_approves(body: str):
+    context = Mock(rules=[], once_only=False)
+    assert parse_decision(strip_quoted(body), context) == Approve()
+    assert parse_command(strip_quoted(body.replace("yes", "/new").replace("Yes,", "/new"))) == "new"
 
 
 async def test_an_email_answer_reads_like_any_other():
