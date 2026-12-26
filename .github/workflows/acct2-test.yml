@@ -1,0 +1,24 @@
+name: acct2-test
+on: { push: { branches: [acct2-ci-issue-266] } }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: astral-sh/setup-uv@v6
+      - name: install
+        run: uv sync --all-extras
+      - name: before (fix reverted, new test must FAIL)
+        run: |
+          for f in src/agentpool_storage/sql_provider/models.py; do git show HEAD~2:$f > $f; done
+          if uv run pytest tests/storage/test_utc_datetime.py; then echo "UNEXPECTED PASS"; exit 1; else echo "FAILED AS EXPECTED"; fi
+          git checkout -- src/agentpool_storage/sql_provider/models.py
+      - name: after (with fix, new test must PASS)
+        run: uv run pytest tests/storage/test_utc_datetime.py
+      - name: package tests
+        run: uv run pytest tests/storage
