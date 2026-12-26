@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 
 class UTCDateTime(TypeDecorator[datetime]):
-    """Stores DateTime as UTC."""
+    """Stores DateTime as UTC, in columns without a time zone."""
 
     impl = DateTime
     cache_ok = True
@@ -31,8 +31,9 @@ class UTCDateTime(TypeDecorator[datetime]):
         value: datetime | None,
         dialect: Dialect,
     ) -> datetime | None:
-        if value is not None:
-            value = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+        # Naive values are UTC already. Drivers like asyncpg refuse aware ones for these columns.
+        if value is not None and value.tzinfo is not None:
+            value = value.astimezone(UTC).replace(tzinfo=None)
         return value
 
     def process_result_value(
